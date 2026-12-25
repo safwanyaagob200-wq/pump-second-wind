@@ -9,28 +9,28 @@ import {
 } from './vendor/makefun-bot.ts';
 
 const SOL = 1_000_000_000n;
-const MAX_STAKE_LAMPORTS = 300_000_000n;
-const MIN_STAKE_LAMPORTS = 20_000_000n;
+const MAX_STAKE_LAMPORTS = 350_000_000n;
+const MIN_STAKE_LAMPORTS = 50_000_000n;
 const PROBE_STAKE_LAMPORTS = 12_000_000n;
 const MIN_ROUND_TRIP_LAMPORTS = 10_000_000n;
 const BUY_SLIPPAGE_BPS = 1200;
 const SELL_SLIPPAGE_BPS = 10_000;
-const MIN_AGE_SLOTS = 30;
-const MAX_AGE_SLOTS = 6000;
-const MAX_TRADE_GAP_SLOTS = 40;
-const STALE_SLOTS = 600;
-const TIME_STOP_SLOTS = 1800;
+const MIN_AGE_SLOTS = 60;
+const MAX_AGE_SLOTS = 3000;
+const MAX_TRADE_GAP_SLOTS = 25;
+const STALE_SLOTS = 400;
+const TIME_STOP_SLOTS = 900;
 const PROBE_MIN_RESERVE_SOL = 15;
 const PROBE_COOLDOWN_SLOTS = 3000;
 const CLEANUP_INTERVAL_BATCHES = 256;
 const CLEANUP_AGE_SLOTS = 20_000;
-const TAKE_PROFIT = 1.38;
-const TRAILING_PEAK = 1.18;
-const TRAILING_DRAWDOWN = 0.88;
-const STOP_LOSS = 0.83;
-const RESERVE_COLLAPSE = 0.72;
+const TAKE_PROFIT = 1.25;
+const TRAILING_PEAK = 1.12;
+const TRAILING_DRAWDOWN = 0.92;
+const STOP_LOSS = 0.90;
+const RESERVE_COLLAPSE = 0.80;
 const GRADUATION_RESERVE_SOL = 72;
-const MAX_BUYS_PER_BATCH = 2;
+const MAX_BUYS_PER_BATCH = 1;
 
 interface MintStats {
   mint: Pubkey; createdSlot: number | null; firstSeenSlot: number; tradeCount: number;
@@ -123,9 +123,9 @@ class SecondWindBot {
 
     const elapsed = batch.slot - (this.firstBatchSlot ?? batch.slot);
     const distinctBought = this.boughtMints.size;
-    const relaxed = elapsed > 54_000 && distinctBought < 8;
+    const relaxed = elapsed > 90_000 && distinctBought < 8;
     const probeAllowed =
-      elapsed > 120_000 &&
+      elapsed > 150_000 &&
       distinctBought < 14 &&
       !this.hasPendingProbe(state) &&
       (this.lastProbeSlot === null || batch.slot - this.lastProbeSlot >= PROBE_COOLDOWN_SLOTS);
@@ -396,7 +396,7 @@ class SecondWindBot {
     if (trade.peakPrice >= trade.entryPrice * TRAILING_PEAK && current <= trade.peakPrice * TRAILING_DRAWDOWN) {
       return 'trailing';
     }
-    if (slot - trade.entrySlot > TIME_STOP_SLOTS && current < trade.entryPrice * 1.06) return 'time_stop';
+    if (slot - trade.entrySlot > TIME_STOP_SLOTS && current < trade.entryPrice * 1.04) return 'time_stop';
     const stats = this.stats.get(trade.mint);
     const lastTrade = stats?.lastTradeSlot ?? curve.reserves_slot;
     if (slot - lastTrade > STALE_SLOTS) return 'stale';
@@ -433,12 +433,14 @@ class SecondWindBot {
       if (event.event === 'TradeEvent') mints.add(event.mint);
     }
     const candidates: Candidate[] = [];
-    const minTrades = relaxed ? 8 : 14;
-    const minBuyers = relaxed ? 6 : 9;
-    const minShare = relaxed ? 0.6 : 0.66;
-    const minReserve = relaxed ? 3 : 5;
-    const maxReserve = relaxed ? 60 : 50;
-    const minGrowth = relaxed ? 1.12 : 1.25;
+    const minTrades = relaxed ? 14 : 25;
+    const minBuyers = relaxed ? 10 : 16;
+    const minShare = relaxed ? 0.68 : 0.72;
+    const minReserve = relaxed ? 8 : 12;
+    const maxReserve = relaxed ? 60 : 55;
+    const minGrowth = relaxed ? 1.25 : 1.40;
+    const maxGrowth = relaxed ? Number.POSITIVE_INFINITY : 2.60;
+    const latestPeakFloor = relaxed ? 0.94 : 0.96;
     for (const mint of mints) {
       if (this.boughtMints.has(mint) || state.positions.has(mint) || hasPending(state, mint)) continue;
       const curve = state.curves.get(mint);
@@ -454,13 +456,13 @@ class SecondWindBot {
       if (volume <= 0n) continue;
       const buyShare = Number(stats.buySol) / Number(volume);
       if (buyShare < minShare) continue;
-      if (stats.buySol > 0n && stats.largestBuy * 100n > stats.buySol * 45n) continue;
+      if (stats.buySol > 0n && stats.largestBuy * 100n > stats.buySol * 35n) continue;
       if (stats.realReserveSol < minReserve || stats.realReserveSol > maxReserve) continue;
       const latest = this.currentPrice(state, mint);
       if (latest <= 0) continue;
       const growth = latest / stats.firstPrice;
-      if (growth < minGrowth || growth > 3.2) continue;
-      if (stats.peakPrice <= 0 || latest < stats.peakPrice * 0.92) continue;
+      if (growth < minGrowth || growth > maxGrowth) continue;
+      if (stats.peakPrice <= 0 || latest < stats.peakPrice * latestPeakFloor) continue;
       if (stats.lastTradeSlot === null) continue;
       if (batch.slot - stats.lastTradeSlot > MAX_TRADE_GAP_SLOTS) continue;
       const reserveGrowth = stats.firstRealReserveSol > 0 ? stats.realReserveSol / stats.firstRealReserveSol : 0;
